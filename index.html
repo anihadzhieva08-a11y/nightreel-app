@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Nightreel</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=Commissioner:wght@400;600;700&display=swap">
+<meta name="description" content="Nightreel, a free music player for your own songs.">
+<meta name="theme-color" content="#160d06">
+<meta name="apple-mobile-web-app-title" content="Nightreel">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/180.png">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23160d06'/%3E%3Cpath fill='%23b1aaa0' d='M37 9A24 24 0 1 0 37 55A24 24 0 0 1 37 9z'/%3E%3Ccircle cx='39' cy='32' r='15' fill='%23a18a78'/%3E%3Ccircle cx='39' cy='32' r='6' fill='%23160d06'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head><body>
+<div id="app">
+  <nav id="nav" aria-label="Main"></nav>
+  <main id="main" tabindex="-1"></main>
+  <footer id="bar" hidden></footer>
+</div>
+<section id="now" role="dialog" aria-modal="true" aria-label="Now playing" hidden></section>
+<div id="sheet" hidden><div role="dialog" aria-modal="true" aria-labelledby="sheet-h"></div></div>
+<p id="live" class="sr" aria-live="polite"></p>
+<p id="toast" role="status" hidden></p>
+<input id="pick-audio" type="file" multiple accept="audio/*,.mp3,.m4a,.aac,.flac,.wav,.ogg,.opus,.lrc" hidden>
+<input id="pick-lrc" type="file" accept=".lrc,.txt,text/plain" hidden>
+<input id="pick-list" type="file" multiple accept=".zip,.json,.csv,.txt,application/zip,application/json,text/csv,text/plain" hidden>
+<audio id="audio" preload="metadata"></audio>
+<script src="lib/jsmediatags.min.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="library.js"></script>
+<script src="lyrics.js"></script>
+<script src="online.js"></script>
+<script src="app.js"></script>
+</body></html>
