@@ -52,6 +52,8 @@ let queue = [], order = [], at = -1, cur = null, url = null, sync = 'local', bus
 // ext holds free songs found online that are not in the library.
 const ext = new Map(), demo = id => DEMO.find(d => d.id === id), song = id => demo(id) || lib.songs[id] || ext.get(id);
 const playable = s => !!s && (!!s.src || have.has(s.id) || (!!s.au && Online.on)), liked = s => s.src ? !!prefs.demo[s.id] : !!s.liked;
+// Plays here and on Spotify count together.
+const plays = s => (prefs.plays[s.id] || 0) + (s.hp || 0), last = s => Math.max(prefs.last[s.id] || 0, s.hl || 0);
 const cmp = (a, b) => a.t.localeCompare(b.t), mine = () => Object.values(lib.songs), plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const fmt = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
 const artOf = s => have.get(s.id)?.art ? `<img alt="" src="${have.get(s.id).art}">` : cover(s.al || s.a || s.t);
@@ -156,11 +158,12 @@ async function keepDemo(id) {
 async function importList(files) {
   busy = 'Reading your library'; draw();
   let r; try { r = await Lib.parse([...files]); } catch { r = null; }
-  busy = ''; take(r, 'No songs found in that file. Choose the my_spotify_data.zip from Spotify, or a CSV with track and artist columns.');
+  busy = ''; take(r, 'No songs found in that file. Choose the zip from Spotify, or a CSV with track and artist columns.');
 }
 function take(r, none) {
   if (!r || !(r.songs.length + r.albums.length + r.artists.length + r.playlists.length)) { draw(); return toast(none); }
   clearSample(); const n = Lib.add(lib, r); tab = 'all'; filter = 'all'; q = ''; go('library'); changed();
+  if (r.plays && !r.albums.length && !r.artists.length) return toast(`${plural(n, 'new song')} brought in from ${plural(r.plays, 'play')} on Spotify. Your most played are in a playlist.`);
   toast(`${plural(n, 'new song')}, ${plural(r.albums.length, 'album')}, ${plural(r.artists.length, 'artist')} and ${plural(r.playlists.length, 'playlist')} brought in.`);
 }
 function clearSample() {
@@ -256,15 +259,15 @@ function related(seed, all) {
 function tapeSongs(id) {
   const all = pool(), r = seeded(id + today()), dawn = new Date().setHours(0, 0, 0, 0), rank = f => all.map(s => [f(s), s]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
   let a;
-  if (id === 'today') a = rank(s => r() + (liked(s) ? .3 : 0) + (prefs.plays[s.id] ? .2 : 0) + .01);
-  else if (id === 'worn') a = rank(s => prefs.plays[s.id] || 0);
-  else if (id === 'dusty') a = rank(s => !(prefs.last[s.id] >= dawn - 14 * 864e5) || prefs.last[s.id] >= dawn && prefs.plays[s.id] === 1 ? r() + .01 : 0);
+  if (id === 'today') a = rank(s => r() + (liked(s) ? .3 : 0) + (prefs.plays[s.id] || s.hp > 9 ? .2 : 0) + .01);
+  else if (id === 'worn') a = rank(plays);
+  else if (id === 'dusty') a = rank(s => !(last(s) >= dawn - 14 * 864e5) || last(s) >= dawn && plays(s) === 1 ? r() + .01 : 0);
   else if (id === 'fresh') a = rank(s => s.ad || 0);
   else { const n = id.slice(7), k = Lib.norm(n) || n, own = all.filter(s => same(Lib.first(s.a), k)), ids = new Set(own.map(s => s.id)); a = [...own, ...(own[0] ? own.slice(0, 5).flatMap(s => related(s, all)).filter(s => !ids.has(s.id) && ids.add(s.id)) : [])]; a = a.map(s => [r(), s]).sort((x, y) => x[0] - y[0]).map(x => x[1]); }
   return [...a.filter(playable), ...a.filter(s => !playable(s))].slice(0, 30);
 }
 function tapes() {
-  const by = new Map(); for (const s of mine()) { const n = Lib.first(s.a).trim(); if (n) by.set(n, (by.get(n) || 0) + 1 + 3 * (prefs.plays[s.id] || 0)); }
+  const by = new Map(); for (const s of mine()) { const n = Lib.first(s.a).trim(); if (n) by.set(n, (by.get(n) || 0) + 1 + 3 * plays(s)); }
   const names = [...by].filter(x => x[1] > 1).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => 'artist:' + x[0]);
   return ['today', 'worn', ...names, 'dusty', 'fresh'].map(id => ({ id, songs: tapeSongs(id) })).filter(t => t.songs.length >= 3);
 }
@@ -300,7 +303,7 @@ let editing = false, undo = [], drag = null, stale = false;
 const say = t => { $('live').textContent = t; };
 function arrange(next, msg) { undo.push(prefs.home); prefs.home = next; savePrefs(); draw(); if (msg) say(msg); }
 const slider = (name, inner, none) => inner ? `<div class="shelf one" data-set data-shelf="${esc(name)}">${inner}</div>` : `<p class="soft none">${none}</p>`;
-const mini = a => `<ul class="lines" data-set>${a.map(s => `<li><button class="line" data-do="play-from" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}</small></span></button></li>`).join('')}</ul>`;
+const mini = a => `<ul class="lines" data-set>${a.map(s => `<li><button class="line" data-do="${playable(s) ? 'play-from' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}</small></span></button></li>`).join('')}</ul>`;
 const DIP = `<svg class="gum" viewBox="0 0 120 120" aria-hidden="true"><path fill="#a18a78" d="M30 78H90L98 112H22z"/><path fill="#7f6959" d="M66 78H90L98 112H74z"/><circle cx="60" cy="46" r="40" fill="#b1aaa0"/>${[[42, 62, 0], [58, 68, 1], [75, 62, 2], [34, 46, 3], [50, 50, 4], [67, 50, 0], [84, 46, 1], [44, 34, 2], [60, 34, 3], [75, 33, 4]].map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="8.500" fill="${[R, T, K, '#7f6959', '#5a2a24'][c]}"/>`).join('')}<rect x="44" y="2" width="32" height="9" rx="4" fill="#a18a78"/><circle cx="60" cy="92" r="8" fill="#2f110f"/><path fill="#b1aaa0" d="M54 90.500h12v3H54z"/></svg>`;
 function widgets() {
   const all = mine(), only = prefs.only, ok = a => a.some(playable), fit = x => !only || ok(groupSongs(x.k, x.n)), names = t => [...new Set(t.songs.map(s => Lib.first(s.a)).filter(Boolean))].slice(0, 3).join(', ');
@@ -315,7 +318,7 @@ function widgets() {
       return q.length ? `<div class="quick">${q.map(x => `<div><button data-do="${x.k}" data-id="${esc(x.n)}">${groupArt(x.k, x.n)}<b>${esc(x.n)}</b></button><button class="ib play mini" data-do="start" data-kind="${x.k}" data-id="${esc(x.n)}" aria-label="Play ${esc(x.n)}">${ic('play', 1)}</button></div>`).join('')}</div>` : '<p class="soft none">Playlists and albums you open show up here.</p>'; } },
     tapes: { n: 'Your tapes', sub: 'Mixed from your library, fresh each day', slide: 1, body: () => slider('Your tapes', mixes().map(t => card('tape', t.id, tapeName(t.id), TAPES[t.id]?.[1] || names(t))).join(''), 'Add a few songs and your mixes appear here.') },
     dip: { n: 'Lucky dip', body: () => `<button class="dip" data-do="dip" aria-label="Lucky dip, play a surprise song">${DIP}<span>Play a surprise from your music</span></button>` },
-    top: { n: 'Most played', body() { const a = Object.entries(prefs.plays).sort((x, y) => y[1] - x[1]).map(x => song(x[0])).filter(playable).slice(0, 4); return a.length ? mini(a) : '<p class="soft none">Your favourites line up here as you listen.</p>'; } },
+    top: { n: 'Most played', body() { const a = [...all, ...DEMO, ...ext.values()].filter(s => plays(s) && (playable(s) || !only && s.hp)).sort((x, y) => plays(y) - plays(x)).slice(0, 4); return a.length ? mini(a) : '<p class="soft none">Your favourites line up here as you listen.</p>'; } },
     queue: { n: 'Up next', body: () => cur && at < queue.length - 1 ? `<ul class="lines">${queue.slice(at + 1, at + 5).map((id, i) => [song(id), at + 1 + i]).filter(x => x[0]).map(([s, i]) => `<li><button class="line" data-do="jump" data-id="${i}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}</small></span></button></li>`).join('')}</ul>` : '<p class="soft none">Play something and the next songs show here.</p>' },
     recent: { n: 'Recently played', slide: 1, body: () => slider('Recently played', rec.slice(0, 14).map(songCard).join(''), 'Songs you play show up here.') },
     because: (() => { let hit; for (const s of rec) { const a = related(s, pool()).filter(x => !only || playable(x)).slice(0, 14); if (a.length >= 3) { hit = [s, a]; break; } }
@@ -460,8 +463,8 @@ ${mine().length ? '' : `<section class="bring"><div><h2>Bring your Spotify libra
   add() {
     const n = mine().filter(s => !s.sample).length, sm = mine().some(s => s.sample);
     return `<div class="head"><h1>Add music</h1></div><div class="cols"><div>
-<div class="panel"><h2>Bring your list from Spotify</h2><p>This carries over your songs, albums, artists and playlists. A free Spotify account is enough.</p>
-<ol class="steps" style="list-style:none;padding:0"><li><span>Open <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener">Spotify's privacy page</a> and request your Account data.</span></li><li><span>Spotify emails you a link when it is ready, which can take a few days. Download the zip.</span></li><li><span>Choose that zip here. You don't need to unpack it.</span></li></ol>
+<div class="panel"><h2>Bring your list from Spotify</h2><p>This carries over your songs, albums, artists and playlists. A free Spotify account is enough. Spotify's Extended streaming history works too: it brings every song you listened to for 30 seconds or more, and how often.</p>
+<ol class="steps" style="list-style:none;padding:0"><li><span>Open <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener">Spotify's privacy page</a> and request your Account data or Extended streaming history.</span></li><li><span>Spotify emails you a link when it is ready, which can take a few days, or up to 30 for the history. Download the zip.</span></li><li><span>Choose that zip here. You don't need to unpack it.</span></li></ol>
 <button class="btn" data-do="pick-list">Choose Spotify file</button></div>
 <div class="panel"><h2>Don't want to wait?</h2><p><label for="paste">Type or paste songs, one per line, as Artist - Song.</label></p><textarea id="paste" placeholder="Fleetwood Mac - Dreams">${esc(paste)}</textarea><div class="acts"><button class="btn alt" data-do="paste">Add these songs</button></div></div></div><div>
 <div class="panel"><h2>Add the audio</h2><p>Spotify gives you the list and keeps the sound. Songs play here once you add a file you own, such as a purchase, a CD copy or a free download from the artist. Files are matched to your list by title and artist.</p><div class="acts"><button class="btn" data-do="pick-audio">Choose audio files</button></div><p class="soft" id="space"></p></div>

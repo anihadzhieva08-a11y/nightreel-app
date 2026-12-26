@@ -57,31 +57,59 @@ const Lib = (() => {
     }
     return r;
   }
-  function join(a, b) { for (const k in a) for (const x of b[k]) a[k].push(x); return a; }
-  async function parseFile(name, read) {
-    if (/\.json$/i.test(name)) { try { return fromJson(JSON.parse(await read())); } catch { return blank(); } }
+  // Spotify's listening history is a list of plays. Only the song, how often it was heard and when are kept; the rest,
+  // such as IP address, country and device, is dropped here. A play counts after 30 seconds, as Spotify counts it.
+  const HEARD = 30000, TOP = 'Most played on Spotify';
+  function tallyPlays(list, tally) {
+    for (const x of list) {
+      const t = x?.master_metadata_track_name ?? x?.trackName, ms = x?.ms_played ?? x?.msPlayed;
+      if (typeof t !== 'string' || !t || !(ms >= HEARD)) continue;
+      const a = String(x.master_metadata_album_artist_name ?? x.artistName ?? ''), k = t + '\n' + a;
+      let o = tally.get(k); if (!o) tally.set(k, o = { t, a, al: '', hp: 0, hl: 0 });
+      o.hp++; o.al ||= String(x.master_metadata_album_album_name || ''); o.u ||= x.spotify_track_uri || undefined;
+      o.hl = Math.max(o.hl, Date.parse(x.ts || String(x.endTime || '').replace(' ', 'T') + 'Z') || 0);
+    }
+  }
+  function fromPlays(tally) {
+    const r = blank(), by = new Map();
+    for (const s of tally.values()) {
+      const id = keyOf(s.t, s.a), o = by.get(id);
+      if (o) { o.hp += s.hp; o.hl = Math.max(o.hl, s.hl); o.al ||= s.al; o.u ||= s.u; } else by.set(id, s);
+    }
+    r.songs = [...by.values()].sort((a, b) => b.hp - a.hp || b.hl - a.hl);
+    const top = r.songs.filter(s => s.hp > 1).slice(0, 100);
+    if (top.length) r.playlists.push({ n: TOP, items: top, fresh: 1 });
+    r.plays = r.songs.reduce((n, s) => n + s.hp, 0);
+    return r;
+  }
+  function join(a, b) { for (const k in blank()) for (const x of b[k]) a[k].push(x); return a; }
+  async function parseFile(name, read, tally) {
+    if (/\.json$/i.test(name)) { try { const j = JSON.parse(await read()); if (!Array.isArray(j)) return fromJson(j); tallyPlays(j, tally); } catch { /* not a list we know */ } return blank(); }
     if (/\.csv$/i.test(name)) return fromCsv(await read(), name);
     if (/\.txt$/i.test(name)) return fromText(await read());
     return blank();
   }
   async function parse(files) {
-    const out = blank();
+    const out = blank(), tally = new Map();
     for (const f of files) {
       if (/\.zip$/i.test(f.name) || /zip/.test(f.type)) {
         const z = await JSZip.loadAsync(f);
-        for (const e of Object.values(z.files)) if (!e.dir && !/__MACOSX/.test(e.name) && (/(YourLibrary|Playlist)[^/]*\.json$/i.test(e.name) || /\.csv$/i.test(e.name)))
-          join(out, await parseFile(e.name, () => e.async('string')));
-      } else join(out, await parseFile(f.name, () => f.text()));
+        for (const e of Object.values(z.files)) if (!e.dir && !/__MACOSX/.test(e.name) && (/(YourLibrary|Playlist|Streaming_?History|endsong)[^/]*\.json$/i.test(e.name) || /\.csv$/i.test(e.name)))
+          join(out, await parseFile(e.name, () => e.async('string'), tally));
+      } else join(out, await parseFile(f.name, () => f.text(), tally));
     }
+    if (tally.size) { const h = fromPlays(tally); join(out, h); out.plays = h.plays; }
     return out;
   }
 
   // ---- the library itself: songs by id, plus albums, artists and playlists ----
   const empty = () => ({ rev: 0, songs: {}, albums: [], artists: [], playlists: [] });
+  // hp and hl are plays on Spotify and the last of them. The larger wins, so importing the same file twice adds nothing.
+  const heard = (o, s) => { if (s.hp) { o.hp = Math.max(o.hp || 0, s.hp); o.hl = Math.max(o.hl || 0, s.hl || 0); } };
   function put(lib, s, extra) {
     const id = keyOf(s.t, s.a), o = lib.songs[id];
-    if (o) { if (!o.al && s.al) o.al = s.al; if (!o.u && s.u) o.u = s.u; if (s.liked) o.liked = 1; if (!extra?.sample) delete o.sample; }
-    else lib.songs[id] = { id, t: String(s.t), a: String(s.a || ''), al: String(s.al || ''), ...(s.u && { u: String(s.u) }), ...(s.liked && { liked: 1 }), ad: Date.now(), ...extra };
+    if (o) { if (!o.al && s.al) o.al = s.al; if (!o.u && s.u) o.u = s.u; if (s.liked) o.liked = 1; heard(o, s); if (!extra?.sample) delete o.sample; }
+    else lib.songs[id] = { id, t: String(s.t), a: String(s.a || ''), al: String(s.al || ''), ...(s.u && { u: String(s.u) }), ...(s.liked && { liked: 1 }), ...(s.hp && { hp: s.hp, hl: s.hl }), ad: Date.now(), ...extra };
     return id;
   }
   function add(lib, r, extra) {
@@ -91,12 +119,12 @@ const Lib = (() => {
     for (const x of r.artists) if (!lib.artists.some(y => norm(y.n) === norm(x))) lib.artists.push({ n: String(x), ...extra });
     for (const p of r.playlists) {
       const ids = [...new Set(p.items.map(i => i.id || put(lib, i, extra)))], old = lib.playlists.find(y => y.n === p.n);
-      if (old) old.ids = [...new Set([...old.ids, ...ids])]; else lib.playlists.push({ n: String(p.n), ids, ...extra });
+      if (old) old.ids = p.fresh ? ids : [...new Set([...old.ids, ...ids])]; else lib.playlists.push({ n: String(p.n), ids, ...extra });
     }
     return Object.keys(lib.songs).length - before;
   }
   function merge(a, b) {
-    for (const s of Object.values(b.songs)) if (a.songs[s.id]) { if (s.liked) a.songs[s.id].liked = 1; } else a.songs[s.id] = { ...s };
+    for (const s of Object.values(b.songs)) if (a.songs[s.id]) { if (s.liked) a.songs[s.id].liked = 1; heard(a.songs[s.id], s); } else a.songs[s.id] = { ...s };
     return add(a, { songs: [], albums: b.albums, artists: b.artists.map(x => x.n), playlists: b.playlists.map(p => ({ n: p.n, items: p.ids.map(id => ({ id })) })) }), a;
   }
   // A file belongs to a listed song when title and artist match, or the title alone when only one song has it.
