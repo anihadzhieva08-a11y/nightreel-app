@@ -46,7 +46,7 @@ ${[127, 273].map(x => `<g class="reel"><circle cx="${x}" cy="117" r="25" fill="#
 <path d="M84 248L98 196H302L316 248z" fill="#7f6959"/>${[126, 164, 236, 274].map(x => `<circle cx="${x}" cy="226" r="7" fill="#160d06"/>`).join('')}</svg>`;
 
 // ---- state ----
-let lib = Lib.empty(), have = new Map(), prefs = { shuffle: false, repeat: 'off', vol: 1, demo: {}, recent: [], groups: [], plays: {}, last: {}, resume: null, only: false, home: null, words: true, ytKey: '' };
+let lib = Lib.empty(), have = new Map(), prefs = { shuffle: false, repeat: 'off', vol: 1, demo: {}, recent: [], groups: [], plays: {}, last: {}, resume: null, only: false, home: null, words: true, ytKey: '', yt: { day: '', n: 0 }, seen: {}, miss: {}, bad: {} };
 let view = { n: 'home' }, hist = [], tab = 'all', filter = 'all', q = '', shown = 150, paste = '';
 let queue = [], order = [], at = -1, cur = null, url = null, sync = 'local', busy = '', canStore = true;
 // ext holds free songs found online that are not in the library.
@@ -54,6 +54,8 @@ const ext = new Map(), demo = id => DEMO.find(d => d.id === id), song = id => de
 const playable = s => !!s && (!!s.src || have.has(s.id) || (!!s.au && Online.on)), liked = s => s.src ? !!prefs.demo[s.id] : !!s.liked;
 // Plays here and on Spotify count together.
 const plays = s => (prefs.plays[s.id] || 0) + (s.hp || 0), last = s => Math.max(prefs.last[s.id] || 0, s.hl || 0);
+// A song without a file can still play as a video, once there is a video for it or a key to look for one.
+const ready = s => playable(s) || !!s && Online.on && !s.src && (!!s.yt || !!prefs.ytKey && !prefs.miss[s.id]);
 const cmp = (a, b) => a.t.localeCompare(b.t), mine = () => Object.values(lib.songs), plural = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
 const fmt = s => isFinite(s) ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '0:00';
 const artOf = s => have.get(s.id)?.art ? `<img alt="" src="${have.get(s.id).art}">` : cover(s.al || s.a || s.t);
@@ -162,7 +164,7 @@ async function importList(files) {
 }
 function take(r, none) {
   if (!r || !(r.songs.length + r.albums.length + r.artists.length + r.playlists.length)) { draw(); return toast(none); }
-  clearSample(); const n = Lib.add(lib, r); tab = 'all'; filter = 'all'; q = ''; go('library'); changed();
+  setTimeout(hunt, 1500); clearSample(); const n = Lib.add(lib, r); tab = 'all'; filter = 'all'; q = ''; go('library'); changed();
   if (r.plays && !r.albums.length && !r.artists.length) return toast(`${plural(n, 'new song')} brought in from ${plural(r.plays, 'play')} on Spotify. Your most played are in a playlist.`);
   toast(`${plural(n, 'new song')}, ${plural(r.albums.length, 'album')}, ${plural(r.artists.length, 'artist')} and ${plural(r.playlists.length, 'playlist')} brought in.`);
 }
@@ -174,8 +176,14 @@ function clearSample() {
 // ---- playing ----
 const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[a[i], a[j]] = [a[j], a[i]]; } return a; };
 function playList(ids, start, shuffle) {
-  ids = ids.filter(id => playable(song(id)));
-  if (!ids.length) return toast('Nothing here has audio yet. Add your own files to play these.');
+  const can = ids.filter(id => ready(song(id))), films = can.filter(id => !song(id).src && !song(id).au);
+  if (start ? !playable(song(start)) : can.filter(id => !playable(song(id))).length * 2 >= can.length && can.length) {
+    if (shuffle) prefs.shuffle = true;
+    const l = !prefs.shuffle ? films : start ? [start, ...mix(films.filter(x => x !== start))] : [...mix(films.filter(id => song(id).yt)), ...mix(films.filter(id => !song(id).yt))];
+    return watch(l.map(song), Math.max(0, l.indexOf(start)));
+  }
+  ids = can.filter(id => playable(song(id)));
+  if (!ids.length) return toast(Online.on && !prefs.ytKey ? 'First let Nightreel find the videos, under Add music.' : 'Nothing here has audio yet. Add your own files to play these.');
   if (shuffle) prefs.shuffle = true;
   order = ids; start = start || (prefs.shuffle ? ids[Math.floor(Math.random() * ids.length)] : ids[0]);
   queue = prefs.shuffle ? [start, ...mix(ids.filter(x => x !== start))] : [...ids];
@@ -230,12 +238,12 @@ audio.ontimeupdate = audio.onloadedmetadata = () => {
 if ('mediaSession' in navigator) for (const [k, f] of [['play', toggle], ['pause', toggle], ['nexttrack', () => next()], ['previoustrack', prev], ['seekto', e => audio.currentTime = e.seekTime]]) try { navigator.mediaSession.setActionHandler(k, f); } catch {}
 
 // ---- views ----
-const row = s => `<li class="row${playable(s) ? '' : ' off'}${s.id === cur ? ' cur' : ''}"><button class="go" data-do="${playable(s) ? 'play' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a || 'Unknown artist')}</small></span></button>
-${have.has(s.id) ? `<span class="ib" role="img" aria-label="Saved on this device">${ic('saved')}</span>` : s.src ? ib('keep', 'get', `Save ${s.t} on this device`, { id: s.id }) : `<button class="find" data-do="find" data-id="${esc(s.id)}">Get it</button>`}${ib('menu', 'more', `More for ${s.t}`, { id: s.id })}</li>`;
+const row = s => `<li class="row${ready(s) ? '' : ' off'}${s.id === cur ? ' cur' : ''}"><button class="go" data-do="${ready(s) ? 'play' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a || 'Unknown artist')}</small></span></button>
+${have.has(s.id) ? `<span class="ib" role="img" aria-label="Saved on this device">${ic('saved')}</span>` : s.src ? ib('keep', 'get', `Save ${s.t} on this device`, { id: s.id }) : ready(s) ? '' : `<button class="find" data-do="find" data-id="${esc(s.id)}">Get it</button>`}${ib('menu', 'more', `More for ${s.t}`, { id: s.id })}</li>`;
 let listed = [];
 const list = a => { listed = a.map(s => s.id); return `<ul>${a.slice(0, shown).map(row).join('')}</ul>${a.length > shown ? `<div class="acts"><button class="btn alt" data-do="more">Show more of ${a.length.toLocaleString()}</button></div>` : ''}`; };
 const card = (kind, id, name, sub, round) => `<div class="card${round ? ' round' : ''}"><button data-do="${kind}" data-id="${esc(id)}">${groupArt(kind, id)}<span class="two"><b>${esc(name)}</b><small class="soft">${esc(sub)}</small></span></button><button class="ib play mini" data-do="start" data-kind="${kind}" data-id="${esc(id)}" aria-label="Play ${esc(name)}">${ic('play', 1)}</button></div>`;
-const songCard = s => `<div class="card${playable(s) ? '' : ' off'}"><button data-do="${playable(s) ? 'play-from' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(playable(s) ? s.a : 'Get it, ' + s.a)}</small></span></button></div>`;
+const songCard = s => `<div class="card${ready(s) ? '' : ' off'}"><button data-do="${ready(s) ? 'play-from' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(ready(s) ? s.a : 'Get it, ' + s.a)}</small></span></button></div>`;
 const uniq = (extra, field) => { const m = new Map(); for (const s of [...mine(), ...DEMO]) { const n = field === 'a' ? Lib.first(s.a).trim() : s.al; if (n) { const k = Lib.norm(n) || n; const o = m.get(k) || { n, a: Lib.first(s.a).trim(), c: 0 }; o.c++; m.set(k, o); } } for (const x of extra) { const k = Lib.norm(x.n) || x.n; if (!m.has(k)) m.set(k, { n: x.n, a: x.a || '', c: 0 }); } return [...m.values()].sort((a, b) => a.n.localeCompare(b.n)); };
 const albums = () => uniq(lib.albums, 'al'), artists = () => uniq(lib.artists, 'a');
 const hit = (s, w) => w.every(x => (s.t + ' ' + s.a + ' ' + s.al).toLowerCase().includes(x));
@@ -250,11 +258,11 @@ const TAPES = { today: ["Today's tape", 'A new mix every day'], worn: ['Worn-out
 const tapeName = id => TAPES[id]?.[0] || `${id.slice(7)} tape`;
 const seeded = str => { let h = 2166136261; for (const c of str) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0; return () => { h = (h + 0x6D2B79F5) >>> 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
 const today = () => new Date().toDateString();
-const pool = () => { const m = mine(); return m.filter(playable).length < 5 ? [...m, ...DEMO] : m; };
+const pool = () => { const m = mine(); return m.filter(ready).length < 5 ? [...m, ...DEMO] : m; };
 function related(seed, all) {
   const near = new Map(); for (const p of lib.playlists) if (p.ids.includes(seed.id)) for (const id of p.ids) near.set(id, (near.get(id) || 0) + 3);
   const a = Lib.norm(Lib.first(seed.a)), al = Lib.norm(seed.al);
-  return all.filter(s => s.id !== seed.id).map(s => [(near.get(s.id) || 0) + (a && Lib.norm(Lib.first(s.a)) === a ? 4 : 0) + (al && Lib.norm(s.al) === al ? 2 : 0), s]).filter(x => x[0]).map(x => [x[0] + (liked(x[1]) ? 1 : 0) + (playable(x[1]) ? .5 : 0), x[1]]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
+  return all.filter(s => s.id !== seed.id).map(s => [(near.get(s.id) || 0) + (a && Lib.norm(Lib.first(s.a)) === a ? 4 : 0) + (al && Lib.norm(s.al) === al ? 2 : 0), s]).filter(x => x[0]).map(x => [x[0] + (liked(x[1]) ? 1 : 0) + (ready(x[1]) ? .5 : 0), x[1]]).sort((x, y) => y[0] - x[0]).map(x => x[1]);
 }
 function tapeSongs(id) {
   const all = pool(), r = seeded(id + today()), dawn = new Date().setHours(0, 0, 0, 0), rank = f => all.map(s => [f(s), s]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).map(x => x[1]);
@@ -264,7 +272,7 @@ function tapeSongs(id) {
   else if (id === 'dusty') a = rank(s => !(last(s) >= dawn - 14 * 864e5) || last(s) >= dawn && plays(s) === 1 ? r() + .01 : 0);
   else if (id === 'fresh') a = rank(s => s.ad || 0);
   else { const n = id.slice(7), k = Lib.norm(n) || n, own = all.filter(s => same(Lib.first(s.a), k)), ids = new Set(own.map(s => s.id)); a = [...own, ...(own[0] ? own.slice(0, 5).flatMap(s => related(s, all)).filter(s => !ids.has(s.id) && ids.add(s.id)) : [])]; a = a.map(s => [r(), s]).sort((x, y) => x[0] - y[0]).map(x => x[1]); }
-  return [...a.filter(playable), ...a.filter(s => !playable(s))].slice(0, 30);
+  return [...a.filter(ready), ...a.filter(s => !ready(s))].slice(0, 30);
 }
 function tapes() {
   const by = new Map(); for (const s of mine()) { const n = Lib.first(s.a).trim(); if (n) by.set(n, (by.get(n) || 0) + 1 + 3 * plays(s)); }
@@ -303,11 +311,11 @@ let editing = false, undo = [], drag = null, stale = false;
 const say = t => { $('live').textContent = t; };
 function arrange(next, msg) { undo.push(prefs.home); prefs.home = next; savePrefs(); draw(); if (msg) say(msg); }
 const slider = (name, inner, none) => inner ? `<div class="shelf one" data-set data-shelf="${esc(name)}">${inner}</div>` : `<p class="soft none">${none}</p>`;
-const mini = a => `<ul class="lines" data-set>${a.map(s => `<li><button class="line" data-do="${playable(s) ? 'play-from' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}</small></span></button></li>`).join('')}</ul>`;
+const mini = a => `<ul class="lines" data-set>${a.map(s => `<li><button class="line" data-do="${ready(s) ? 'play-from' : 'find'}" data-id="${esc(s.id)}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}</small></span></button></li>`).join('')}</ul>`;
 const DIP = `<svg class="gum" viewBox="0 0 120 120" aria-hidden="true"><path fill="#a18a78" d="M30 78H90L98 112H22z"/><path fill="#7f6959" d="M66 78H90L98 112H74z"/><circle cx="60" cy="46" r="40" fill="#b1aaa0"/>${[[42, 62, 0], [58, 68, 1], [75, 62, 2], [34, 46, 3], [50, 50, 4], [67, 50, 0], [84, 46, 1], [44, 34, 2], [60, 34, 3], [75, 33, 4]].map(([x, y, c]) => `<circle cx="${x}" cy="${y}" r="8.500" fill="${[R, T, K, '#7f6959', '#5a2a24'][c]}"/>`).join('')}<rect x="44" y="2" width="32" height="9" rx="4" fill="#a18a78"/><circle cx="60" cy="92" r="8" fill="#2f110f"/><path fill="#b1aaa0" d="M54 90.500h12v3H54z"/></svg>`;
 function widgets() {
-  const all = mine(), only = prefs.only, ok = a => a.some(playable), fit = x => !only || ok(groupSongs(x.k, x.n)), names = t => [...new Set(t.songs.map(s => Lib.first(s.a)).filter(Boolean))].slice(0, 3).join(', ');
-  let ts; const mixes = () => ts ||= tapes().filter(t => !only || ok(t.songs)), rec = prefs.recent.map(song).filter(playable);
+  const all = mine(), only = prefs.only, ok = a => a.some(ready), fit = x => !only || ok(groupSongs(x.k, x.n)), names = t => [...new Set(t.songs.map(s => Lib.first(s.a)).filter(Boolean))].slice(0, 3).join(', ');
+  let ts; const mixes = () => ts ||= tapes().filter(t => !only || ok(t.songs)), rec = prefs.recent.map(song).filter(ready);
   return {
     carry: { n: 'Carry on', bare: 1, body() {
       const r = prefs.resume, left = song(cur) || (r && playable(song(r.id)) ? song(r.id) : null), first = left ? null : mixes()[0];
@@ -318,10 +326,10 @@ function widgets() {
       return q.length ? `<div class="quick">${q.map(x => `<div><button data-do="${x.k}" data-id="${esc(x.n)}">${groupArt(x.k, x.n)}<b>${esc(x.n)}</b></button><button class="ib play mini" data-do="start" data-kind="${x.k}" data-id="${esc(x.n)}" aria-label="Play ${esc(x.n)}">${ic('play', 1)}</button></div>`).join('')}</div>` : '<p class="soft none">Playlists and albums you open show up here.</p>'; } },
     tapes: { n: 'Your tapes', sub: 'Mixed from your library, fresh each day', slide: 1, body: () => slider('Your tapes', mixes().map(t => card('tape', t.id, tapeName(t.id), TAPES[t.id]?.[1] || names(t))).join(''), 'Add a few songs and your mixes appear here.') },
     dip: { n: 'Lucky dip', body: () => `<button class="dip" data-do="dip" aria-label="Lucky dip, play a surprise song">${DIP}<span>Play a surprise from your music</span></button>` },
-    top: { n: 'Most played', body() { const a = [...all, ...DEMO, ...ext.values()].filter(s => plays(s) && (playable(s) || !only && s.hp)).sort((x, y) => plays(y) - plays(x)).slice(0, 4); return a.length ? mini(a) : '<p class="soft none">Your favourites line up here as you listen.</p>'; } },
+    top: { n: 'Most played', body() { const a = [...all, ...DEMO, ...ext.values()].filter(s => plays(s) && (ready(s) || !only && s.hp)).sort((x, y) => plays(y) - plays(x)).slice(0, 4); return a.length ? mini(a) : '<p class="soft none">Your favourites line up here as you listen.</p>'; } },
     queue: { n: 'Up next', body: () => cur && at < queue.length - 1 ? `<ul class="lines">${queue.slice(at + 1, at + 5).map((id, i) => [song(id), at + 1 + i]).filter(x => x[0]).map(([s, i]) => `<li><button class="line" data-do="jump" data-id="${i}">${artOf(s)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}</small></span></button></li>`).join('')}</ul>` : '<p class="soft none">Play something and the next songs show here.</p>' },
     recent: { n: 'Recently played', slide: 1, body: () => slider('Recently played', rec.slice(0, 14).map(songCard).join(''), 'Songs you play show up here.') },
-    because: (() => { let hit; for (const s of rec) { const a = related(s, pool()).filter(x => !only || playable(x)).slice(0, 14); if (a.length >= 3) { hit = [s, a]; break; } }
+    because: (() => { let hit; for (const s of rec) { const a = related(s, pool()).filter(x => !only || ready(x)).slice(0, 14); if (a.length >= 3) { hit = [s, a]; break; } }
       return { n: 'Suggestions', h: hit && `Because you played ${hit[0].t}`, slide: 1, body: () => slider('Suggestions', hit?.[1].map(songCard).join(''), 'Play a few songs and suggestions from your library appear here.') }; })(),
     playlists: { n: 'Your playlists', tab: 'playlists', slide: 1, body: () => slider('Your playlists', lib.playlists.map(p => ({ k: 'playlist', n: p.n, c: p.ids.length })).filter(fit).slice(0, 14).map(p => card('playlist', p.n, p.n, plural(p.c, 'song'))).join(''), 'No playlists yet. Make one in Library.') },
     artists: { n: 'Your artists', tab: 'artists', slide: 1, body: () => slider('Your artists', artists().map(x => ({ ...x, k: 'artist' })).filter(fit).sort((a, b) => b.c - a.c).slice(0, 14).map(x => card('artist', x.n, x.n, count(x.c), 1)).join(''), 'Your artists show up here.') },
@@ -389,7 +397,7 @@ function results() {
     return `<h2>Browse your music</h2><div class="browse">${[['show', 'songs', 'Songs'], ['show', 'albums', 'Albums'], ['show', 'artists', 'Artists'], ['show', 'playlists', 'Playlists'], ['show-filter', 'here', 'Ready to play'], ['show-filter', 'need', 'Needs audio']].map(([d, i, n], x) => `<button data-do="${d}" data-id="${i}" style="${tileStyle(x)}"><b>${n}</b>${cover(n)}</button>`).join('')}</div>
 <h2>Artists you have most of</h2><div class="browse">${big.map((x, i) => `<button data-do="artist" data-id="${esc(x.n)}" style="${tileStyle(i + 1)}"><b>${esc(x.n)}</b>${cover(x.n)}</button>`).join('')}</div>`;
   }
-  const all = [...mine(), ...DEMO].filter(s => hit(s, w)).sort((a, b) => playable(b) - playable(a) || cmp(a, b)), g = everything().filter(x => w.every(y => x.n.toLowerCase().includes(y))).slice(0, 12);
+  const all = [...mine(), ...DEMO].filter(s => hit(s, w)).sort((a, b) => ready(b) - ready(a) || cmp(a, b)), g = everything().filter(x => w.every(y => x.n.toLowerCase().includes(y))).slice(0, 12);
   return all.length + g.length ? `${all.length ? `<h2>Songs</h2>${list(all)}` : ''}${g.length ? `<h2>Albums, artists and playlists</h2><ul class="lines">${g.map(line).join('')}</ul>` : ''}` : `<p class="soft">Nothing in your library matches “${esc(q)}”. <button class="find" data-do="go" data-id="add">Add music</button></p>`;
 }
 // ---- any artist, online ----
@@ -421,16 +429,86 @@ async function openPage(kind, id, n, a) {
 }
 // YouTube: one visible player on its own page. Leaving the page stops it, as YouTube requires.
 let tube = null, tubeList = [], tubeAt = 0;
-async function watch(list, i) {
-  const s = list[i]; if (!s) return; tubeList = list; tubeAt = i; let v = lib.songs[s.id]?.yt || s.yt || null;
-  if (!v && prefs.ytKey) try { v = await Online.video(`${s.a} ${s.t}`, prefs.ytKey); } catch (e) { toast(e.status === 403 ? 'YouTube says today’s free searches are used up, or the key is not right.' : 'YouTube did not answer.'); }
-  audio.pause(); if (view.n !== 'watch') go('watch'); else draw(); const box = $('tube'); if (!box) return;
-  if (!v) { box.innerHTML = `<div class="nowords"><h3>Which video?</h3><p>Paste a YouTube link for this song. Nightreel remembers it.</p><input type="text" id="yt-link" aria-label="YouTube link" placeholder="https://www.youtube.com/watch?v=…"><div class="acts"><button class="btn" data-do="yt-use">Play</button><a class="btn alt" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(s.a + ' ' + s.t)}">Find it</a></div></div>`; return; }
+async function watch(list, i, auto) {
+  const s = list[i]; if (!s) return; tubeList = list; tubeAt = i; const mineNow = () => view.n === 'watch' && tubeList === list && tubeAt === i;
+  audio.pause(); $('main').dataset.at = ''; if (tube) { tube.destroy?.(); tube = null; } if (view.n !== 'watch') go('watch'); else draw();
+  let v = lib.songs[s.id]?.yt || s.yt || null, why = '';
+  if (!v && prefs.ytKey) {
+    $('tube').innerHTML = '<p class="nowords">Finding the lyric video…</p>';
+    try { v = await findFor(s); if (!v) why = 'No video found for this song.'; } catch (e) { why = trouble(e); }
+    if (!mineNow()) return;
+    if (!v && auto) { const n = list.findIndex((x, k) => k > i && (lib.songs[x.id]?.yt || x.yt)); if (n > 0) return watch(list, n, true); }
+  }
+  const box = $('tube'); if (!box) return;
+  if (!v) { box.innerHTML = `<div class="nowords"><h3>Which video?</h3>${why ? `<p>${esc(why)}</p>` : ''}<p>Paste a YouTube link for this song. Nightreel remembers it.</p><input type="text" id="yt-link" aria-label="YouTube link" placeholder="https://www.youtube.com/watch?v=…"><div class="acts"><button class="btn" data-do="yt-use">Play</button><a class="btn alt" target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(s.a + ' ' + s.t + ' lyrics')}">Find it</a>${prefs.ytKey ? '' : '<button class="btn alt" data-do="go" data-id="add">Find videos by themselves</button>'}</div></div>`; return; }
   try {
-    const YT = await Online.player(); if (view.n !== 'watch' || tubeAt !== i) return; box.innerHTML = '<div id="yt"></div>';
-    tube = new YT.Player('yt', { videoId: v, width: '100%', height: '100%', playerVars: { autoplay: 1, playsinline: 1, origin: location.origin }, events: { onStateChange: e => { if (e.data === 0) watch(tubeList, tubeAt + 1); }, onError: () => toast('That video cannot play here. Paste another link.') } });
+    const YT = await Online.player(); if (!mineNow()) return; box.innerHTML = '<div id="yt"></div>'; let begun = false;
+    tube = new YT.Player('yt', { videoId: v, width: '100%', height: '100%', playerVars: { autoplay: 1, playsinline: 1, origin: location.origin }, events: {
+      onStateChange(e) {
+        if (!mineNow()) return;
+        if (e.data === 1 && !begun) { begun = true; fails = 0; if (song(s.id)) { prefs.recent = [s.id, ...prefs.recent.filter(x => x !== s.id)].slice(0, 30); prefs.last[s.id] = Date.now(); savePrefs(); } }
+        if (e.data === 0) { if (song(s.id)) { prefs.plays[s.id] = (prefs.plays[s.id] || 0) + 1; savePrefs(); } watch(tubeList, tubeAt + 1, true); }
+      },
+      // Some videos may not play on other sites. Forget it, look once more, then move on.
+      onError() {
+        if (!mineNow()) return; prefs.bad[v] = 1; savePrefs(); delete s.yt; if (lib.songs[s.id]) { delete lib.songs[s.id].yt; keepLib(); }
+        if (++fails > 4) return toast('Several videos in a row would not play here. Try again later.');
+        if (prefs.ytKey && !retried.has(s.id)) { retried.add(s.id); return watch(list, i, auto); }
+        if (list[i + 1]) { toast(`${s.t} cannot play here, so the next song is on.`); return watch(list, i + 1, true); } toast('That video cannot play here. Paste another link.');
+      } } });
   } catch { box.innerHTML = '<p class="nowords">YouTube did not load. Check your connection.</p>'; }
 }
+// ---- finding a lyric video for every song ----
+// The most played songs go first. One search covers an artist with several songs; a song left over gets its own.
+// Searches a day are few, so some are held back for songs the person taps.
+const DAILY = 100, SPARE = 20, retried = new Set(); let fails = 0, hunting = false, huntNote = '';
+const keepLib = () => { lib.dirty = 1; saveLib(); clearTimeout(dirtyT); dirtyT = setTimeout(push, 800); };
+const today2 = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); // YouTube counts its days there
+const used = () => prefs.yt.day === today2() ? prefs.yt.n : 0, spend = n => { prefs.yt = { day: today2(), n }; savePrefs(); };
+function trouble(e) {
+  if (e.why === 'quota') { spend(DAILY); return 'Today’s free YouTube searches are used up. Nightreel carries on tomorrow.'; }
+  return e.why === 'key' ? 'YouTube did not accept the key. Check that step 2 is done and the key is copied in full, under Add music.' : 'YouTube did not answer. Try again in a moment.';
+}
+const best = (s, vids, least) => vids.filter(v => !prefs.bad[v.id]).map(v => [Online.score(s, v), v]).filter(x => x[0] >= least).sort((a, b) => b[0] - a[0])[0]?.[1];
+const link = (s, id) => { s.yt = id; s.ya = Date.now(); };
+const byArtist = a => { const k = Lib.norm(Lib.first(a)); return mine().filter(s => !s.yt && !s.sample && !playable(s) && Lib.norm(Lib.first(s.a)) === k); };
+async function findFor(s, least = 1) {
+  if (used() >= DAILY) throw { why: 'quota' };
+  spend(used() + 1); const vids = await Online.findSong(s, prefs.ytKey), v = best(s, vids, least), own = lib.songs[s.id] || s;
+  for (const x of byArtist(s.a)) if (x !== own) { const y = best(x, vids, 15); if (y) link(x, y.id); }
+  if (v) { link(own, v.id); s.yt = v.id; delete prefs.miss[s.id]; } else if (lib.songs[s.id]) prefs.miss[s.id] = 1;
+  savePrefs(); keepLib(); return v?.id || null;
+}
+async function findArtist(name) {
+  spend(used() + 1); const all = byArtist(name), vids = await Online.findArtist(name, prefs.ytKey), near = vids.filter(v => !prefs.bad[v.id] && all.some(s => Online.score(s, v) >= 13));
+  const ok = near.length ? await Online.usable(near.map(v => v.id), prefs.ytKey) : new Set(), good = near.filter(v => ok.has(v.id));
+  for (const s of all) { const v = best(s, good, 13); if (v) link(s, v.id); }
+  prefs.seen[Lib.norm(name)] = 1; savePrefs(); keepLib();
+}
+// Saved videos are checked about once a month, and dropped when they are gone.
+async function recheck() {
+  const old = mine().filter(s => s.yt && !(s.ya > Date.now() - 25 * 864e5)); if (!old.length) return;
+  const ok = await Online.usable([...new Set(old.map(s => s.yt))], prefs.ytKey); for (const s of old) if (ok.has(s.yt)) s.ya = Date.now(); else { delete s.yt; delete s.ya; } keepLib();
+}
+async function hunt() {
+  if (hunting || !Online.on || !prefs.ytKey) return; hunting = true; huntNote = '';
+  try {
+    await recheck();
+    while (prefs.ytKey && used() < DAILY - SPARE) {
+      const s = mine().filter(s => !s.yt && !s.sample && !prefs.miss[s.id] && !playable(s)).sort((a, b) => plays(b) - plays(a))[0]; if (!s) break;
+      const a = Lib.first(s.a).trim(); if (a && !prefs.seen[Lib.norm(a)] && byArtist(a).length > 1) await findArtist(a); else await findFor(s, 7);
+      drawHunt(); await new Promise(r => setTimeout(r, 1200));
+    }
+  } catch (e) { huntNote = trouble(e); if (e.why !== 'quota' && e.why !== 'key') setTimeout(hunt, 3e5); }
+  hunting = false; drawHunt(); if (!/watch|online/.test(view.n) && !editing && $('sheet').hidden && !/INPUT|TEXTAREA/.test(document.activeElement?.tagName)) draw();
+}
+function huntText() {
+  const all = mine().filter(s => !s.sample && !playable(s)), n = all.filter(s => s.yt).length; if (!all.length) return 'Your songs get a video once you bring your list in.';
+  if (n === all.length) return `All ${plural(n, 'song')} have a video.`;
+  return `${n.toLocaleString()} of ${plural(all.length, 'song')} have a video. ${huntNote || (hunting ? 'Finding more now, most played first. Keep Nightreel open.' : used() >= DAILY - SPARE ? 'That is all for today. It carries on tomorrow when Nightreel is open, and a song you tap is still looked up.' : 'The rest had no clear match. Tap one to paste a link.')}`;
+}
+const drawHunt = () => { if ($('yt-state')) $('yt-state').textContent = huntText(); };
+setInterval(hunt, 18e5); // picks up again after midnight when left open
 const V = {
   online() {
     const p = page, top = (kind, sub, round) => `<div class="top" style="--tint:${deep(p.n)}">${ib('back', 'back', 'Back')}<div class="id${round ? ' round' : ''}">${cover(p.n)}<div><p>${kind}</p><h1>${esc(p.n)}</h1><p>${esc(sub)}</p></div></div></div>`;
@@ -440,20 +518,20 @@ const V = {
     return `${top('Album', p.a)}<div class="run"><button class="ib play" data-do="o-play" data-id="0" aria-label="Play">${ic('play', 1)}</button><button class="btn alt" data-do="o-keep-album">Add to library</button></div>${wait}<ul>${(p.tracks || []).map((s, i) => `<li class="row"><button class="go" data-do="o-play" data-id="${i}">${cover(p.n)}<span class="two"><b>${esc(s.t)}</b><small class="soft">${esc(s.a)}${playable(lib.songs[s.id]) ? ', your own file' : ', with YouTube'}</small></span></button><span class="soft">${s.d ? fmt(s.d) : ''}</span></li>`).join('')}</ul>`;
   },
   watch() {
-    const s = tubeList[tubeAt] || {}; return `<div class="tv"><div>${ib('back', 'back', 'Back')}<div id="tube"></div><h1>${esc(s.t)}</h1><p class="soft">${esc(s.a)}</p><div class="run">${ib('w-prev', 'prev', 'Previous', { f: 1 })}${ib('w-next', 'next', 'Next', { f: 1 })}<button class="find" data-do="yt-change">Use another video</button></div></div><ul class="lines">${tubeList.map((x, i) => `<li><button class="line" data-do="watch-at" data-id="${i}"${i === tubeAt ? ' aria-current="true"' : ''}>${cover(x.al || x.a)}<span class="two"><b>${esc(x.t)}</b><small class="soft">${esc(x.a)}</small></span></button></li>`).join('')}</ul></div>`;
+    const s = tubeList[tubeAt] || {}; return `<div class="tv"><div>${ib('back', 'back', 'Back')}<div id="tube"></div><h1>${esc(s.t)}</h1><p class="soft">${esc(s.a)}</p><div class="run">${ib('w-prev', 'prev', 'Previous', { f: 1 })}${ib('w-next', 'next', 'Next', { f: 1 })}<button class="find" data-do="yt-change">Use another video</button></div></div><ul class="lines">${tubeList.map((x, i) => [x, i]).slice(Math.max(0, tubeAt - 2), tubeAt + 48).map(([x, i]) => `<li><button class="line" data-do="watch-at" data-id="${i}"${i === tubeAt ? ' aria-current="true"' : ''}>${cover(x.al || x.a)}<span class="two"><b>${esc(x.t)}</b><small class="soft">${esc(x.a)}</small></span></button></li>`).join('')}</ul></div>`;
   },
   home() {
     const h = new Date().getHours(), hi = h < 5 ? 'Up late?' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening', only = prefs.only, all = layout(), on = all.filter(x => !x.off), off = all.filter(x => x.off), W = widgets();
     const top = editing ? `<div class="head bar2"><div><h1>Arrange Home</h1><p class="soft">${small.matches ? 'Drag a widget by its name.' : 'Drag widgets to move them. Pull the right edge to resize.'}</p></div><div class="acts">${undo.length ? `<button class="btn alt" data-do="w-undo">${ic('undo')}Undo</button>` : ''}<button class="btn alt" data-do="w-reset">Reset</button><button class="btn" data-do="w-done">Done</button></div></div>
 ${off.length ? `<section class="tray" aria-label="Hidden widgets"><h2>Add back</h2><div>${off.map(x => `<button data-do="w-show" data-id="${x.id}">${ic('plus')}${esc(W[x.id].n)}</button>`).join('')}</div></section>` : ''}`
       : `<div class="head"><div class="hey">${LOGO}<h1>${hi}</h1></div><div class="opts"><div class="tabs" role="group" aria-label="Show on Home"><button data-do="only" data-id="" aria-pressed="${!only}">Everything</button><button data-do="only" data-id="1" aria-pressed="${only}">Plays now</button></div><button class="arr" data-do="w-edit">${ic('tiles')}Arrange</button></div></div>
-${mine().length ? '' : `<section class="bring"><div><h2>Bring your Spotify library</h2><p>Your mixes and suggestions get made from your own songs, artists and playlists.</p></div><div class="acts"><button class="btn" data-do="go" data-id="add">Import from Spotify</button><button class="btn alt" data-do="sample">Try a sample library</button></div></section>`}`;
+${mine().length ? '' : `<section class="bring"><div><h2>Bring your Spotify library</h2><p>Your mixes and suggestions get made from your own songs, artists and playlists.</p></div><div class="acts"><button class="btn" data-do="go" data-id="add">Import from Spotify</button><button class="btn alt" data-do="sample">Try a sample library</button></div></section>`}${Online.on && !prefs.ytKey && mine().some(s => !s.sample && !s.yt && !playable(s)) ? `<section class="bring"><div><h2>Let your songs play</h2><p>One step left: a free YouTube key lets Nightreel find a lyric video for every song in your list.</p></div><div class="acts"><button class="btn" data-do="yt-setup">Set it up</button></div></section>` : ''}`;
     return `${top}<div class="grid${editing ? ' edit' : ''}">${on.map((x, i) => drawWidget(x, W, i)).join('')}</div>${on.length ? '' : '<p class="soft">Home is empty. Add a widget back, or reset it.</p>'}`;
   },
   search: () => `<div class="head"><h1>Search</h1></div><p class="stick"><input type="search" id="q" aria-label="Search your library" placeholder="${Online.on ? 'Any artist, or your own songs' : 'Songs, artists, albums or playlists'}" value="${esc(q)}" autocomplete="off"></p><div id="results">${results()}</div><div id="web">${q.trim() ? webBlock() : ''}</div>`,
   library() {
     let body;
-    if (tab === 'songs') { const a = mine().concat(DEMO).filter(s => filter === 'all' || (filter === 'liked' ? liked(s) : filter === 'here' ? playable(s) : !playable(s))).sort(cmp);
+    if (tab === 'songs') { const a = mine().concat(DEMO).filter(s => filter === 'all' || (filter === 'liked' ? liked(s) : filter === 'here' ? ready(s) : !ready(s))).sort(cmp);
       body = `<div class="tabs" role="group" aria-label="Show">${[['all', 'All'], ['liked', 'Liked'], ['here', 'Ready to play'], ['need', 'Needs audio']].map(([k, n]) => `<button data-do="filter" data-id="${k}" aria-pressed="${filter === k}">${n}</button>`).join('')}</div>${a.length ? list(a) : '<p class="soft">No songs here yet.</p>'}`;
     } else { const kind = { playlists: 'playlist', albums: 'album', artists: 'artist' }[tab], a = ranked(everything().filter(x => !kind || x.k === kind));
       body = `${a.length ? `<ul class="lines">${a.slice(0, shown).map(line).join('')}</ul>` : '<p class="soft">No playlists yet. Tap the plus to make one.</p>'}${a.length > shown ? `<div class="acts"><button class="btn alt" data-do="more">Show more of ${a.length.toLocaleString()}</button></div>` : ''}`; }
@@ -468,7 +546,8 @@ ${mine().length ? '' : `<section class="bring"><div><h2>Bring your Spotify libra
 <button class="btn" data-do="pick-list">Choose Spotify file</button></div>
 <div class="panel"><h2>Don't want to wait?</h2><p><label for="paste">Type or paste songs, one per line, as Artist - Song.</label></p><textarea id="paste" placeholder="Fleetwood Mac - Dreams">${esc(paste)}</textarea><div class="acts"><button class="btn alt" data-do="paste">Add these songs</button></div></div></div><div>
 <div class="panel"><h2>Add the audio</h2><p>Spotify gives you the list and keeps the sound. Songs play here once you add a file you own, such as a purchase, a CD copy or a free download from the artist. Files are matched to your list by title and artist.</p><div class="acts"><button class="btn" data-do="pick-audio">Choose audio files</button></div><p class="soft" id="space"></p></div>
-${Online.on ? `<div class="panel"><h2>Find songs on YouTube by themselves</h2><p><label for="yt-key">With your own free YouTube key, Nightreel picks the video for each song, up to 100 new songs a day. Without one, you paste a link once per song.</label></p><input type="text" id="yt-key" autocomplete="off" value="${esc(prefs.ytKey)}"><div class="acts"><button class="btn alt" data-do="yt-key">Save key</button></div><p class="soft">The key stays on this device.</p></div>` : ''}
+${Online.on ? `<div class="panel" id="yt-panel"><h2>Play your songs as lyric videos</h2><p>Nightreel finds a lyric video for every song in your list and remembers it. YouTube asks for a free key to allow that. You set it up once.</p>
+<ol class="steps" style="list-style:none;padding:0"><li><span>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a>, sign in, and create a project named Nightreel. Skip any free trial offer: no payment card is needed.</span></li><li><span>Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> and press Enable.</span></li><li><span>Open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a>, press Create credentials, then API key. Under API restrictions choose YouTube Data API v3, and press Create.</span></li><li><span>Copy the key and paste it here.</span></li></ol><p><label for="yt-key">Your YouTube key</label></p><input type="text" id="yt-key" autocomplete="off" value="${esc(prefs.ytKey)}"><div class="acts"><button class="btn alt" data-do="yt-key">Save key</button></div><p id="yt-state" role="status">${prefs.ytKey ? esc(huntText()) : ''}</p><p class="soft">The key stays on this device. Videos play in YouTube's own player, under <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube's terms</a> and <a href="https://policies.google.com/privacy" target="_blank" rel="noopener">Google's privacy policy</a>.</p></div>` : ''}
 <div class="panel"><h2>Your library</h2><p id="sync">${esc(syncText())}</p><p class="soft">Audio files stay on the device you add them to. To move your list somewhere else, copy it here and paste it into the box where you type songs.</p><div class="acts">${sm ? '<button class="btn alt" data-do="unsample">Remove sample library</button>' : n ? '' : '<button class="btn alt" data-do="sample">Try a sample library</button>'}${n ? '<button class="btn alt" data-do="copy-lib">Copy my library</button><button class="btn alt" data-do="wipe">Clear my library</button>' : ''}</div></div></div></div>`;
   },
   group() {
@@ -517,7 +596,7 @@ const b = (act, id, t, alt = 1) => `<button class="btn${alt ? ' alt' : ''}" data
 function findSheet(id) {
   const s = song(id), k = encodeURIComponent(`${s.a} ${s.t}`), sp = /^spotify:track:(\w+)$/.exec(s.u || '');
   const l = (h, t) => `<a class="btn alt" target="_blank" rel="noopener" href="${h}">${t}</a>`;
-  sheet(s.t, `<p>${esc(s.a)}</p><p>${s.own ? 'You added this file on another device. Add it here too and it plays offline.' : 'This song is in your list, but Spotify does not hand over its audio. Add a file you own and it plays here, offline.'}</p>${b('attach', id, 'Add my file', 0)}${Online.on ? b('watch-one', id, 'Play with YouTube') : ''}<p class="soft">Or listen free somewhere else, with ads:</p>${l('https://www.youtube.com/results?search_query=' + k, 'Find on YouTube')}${l(sp ? 'https://open.spotify.com/track/' + sp[1] : 'https://open.spotify.com/search/' + k, 'Open in free Spotify')}<p class="soft">Some artists give music away or sell it directly:</p>${l('https://bandcamp.com/search?q=' + k, 'Look on Bandcamp')}`);
+  sheet(s.t, `<p>${esc(s.a)}</p><p>${s.own ? 'You added this file on another device. Add it here too and it plays offline.' : 'This song is in your list, but Spotify does not hand over its audio. Add a file you own and it plays here, offline.'}</p>${Online.on ? `${prefs.ytKey ? '' : b('yt-setup', id, 'Find lyric videos for all my songs', 0)}${b('watch-one', id, 'Paste a YouTube link', prefs.ytKey ? 0 : 1)}` : ''}${b('attach', id, 'Add my file', Online.on ? 1 : 0)}<p class="soft">Or listen free somewhere else, with ads:</p>${l('https://www.youtube.com/results?search_query=' + k, 'Find on YouTube')}${l(sp ? 'https://open.spotify.com/track/' + sp[1] : 'https://open.spotify.com/search/' + k, 'Open in free Spotify')}<p class="soft">Some artists give music away or sell it directly:</p>${l('https://bandcamp.com/search?q=' + k, 'Look on Bandcamp')}`);
 }
 function menu(id) { const s = song(id); sheet(s.t, `<p>${esc(s.a)}</p>${b('like', id, liked(s) ? 'Unlike' : 'Like')}${playable(s) ? b('queue', id, 'Play next') : b('find', id, 'Get the audio')}${b('ly-edit', id, 'Lyrics')}${ext.has(id) ? b('save-ext', id, 'Add to library') : b('to-playlist', id, 'Add to a playlist')}${view.kind === 'playlist' ? b('from-playlist', id, 'Remove from this playlist') : ''}${have.has(id) ? b('forget', id, 'Remove audio from this device') : ''}${s.src || ext.has(id) ? '' : b('remove', id, 'Remove from library')}`); }
 const askPlaylist = id => sheet(id ? 'Add to a playlist' : 'New playlist', `${id ? lib.playlists.map((p, i) => `<button class="btn alt" data-do="put" data-id="${esc(id)}" data-n="${i}">${esc(p.n)}</button>`).join('') : ''}<label for="pl-name">New playlist name</label><input type="text" id="pl-name" maxlength="80" autocomplete="off">${b('make', id || '', 'Create playlist', 0)}`);
@@ -560,9 +639,9 @@ const A = {
   'o-keep-album'() { if (!page.tracks?.length) return; Lib.add(lib, { songs: page.tracks, albums: [{ n: page.n, a: page.a }], artists: [], playlists: [] }); changed(); toast(`${page.n} is in your library.`); },
   'save-ext'(id) { const s = ext.get(id); shut(); lib.songs[id] = { id, t: s.t, a: s.a, al: s.al, au: s.au, ad: Date.now() }; ext.delete(id); changed(); toast('Added to your library.'); },
   'watch-one'(id) { shut(); watch([song(id)], 0); }, 'watch-at': i => watch(tubeList, +i), 'w-prev': () => watch(tubeList, Math.max(0, tubeAt - 1)), 'w-next': () => tubeAt + 1 < tubeList.length && watch(tubeList, tubeAt + 1),
-  'yt-use'() { const v = Online.videoId($('yt-link').value), s = tubeList[tubeAt]; if (!v) return toast('That does not look like a YouTube link.'); s.yt = v; if (lib.songs[s.id]) { lib.songs[s.id].yt = v; lib.dirty = 1; saveLib(); push(); } watch(tubeList, tubeAt); },
-  'yt-change'() { const s = tubeList[tubeAt], k = prefs.ytKey; delete s.yt; if (lib.songs[s.id]) delete lib.songs[s.id].yt; prefs.ytKey = ''; $('main').dataset.at = ''; watch(tubeList, tubeAt); prefs.ytKey = k; }, 'yt-key'() { prefs.ytKey = $('yt-key').value.trim(); savePrefs(); toast(prefs.ytKey ? 'Key saved on this device.' : 'Key removed.'); },
-  dip() { const a = pool().filter(playable), old = a.filter(s => !prefs.recent.slice(0, Math.floor(a.length / 2)).includes(s.id)), p = old.length ? old : a; if (!p.length) return toast('Add some audio first.'); const s = p[Math.floor(Math.random() * p.length)]; playList([s.id, ...mix(a.filter(x => x !== s).map(x => x.id))], s.id); },
+  'yt-use'() { const v = Online.videoId($('yt-link').value), s = tubeList[tubeAt]; if (!v) return toast('That does not look like a YouTube link.'); s.yt = v; if (lib.songs[s.id]) { link(lib.songs[s.id], v); delete prefs.miss[s.id]; savePrefs(); keepLib(); } watch(tubeList, tubeAt); },
+  'yt-change'() { const s = tubeList[tubeAt], k = prefs.ytKey, v = lib.songs[s.id]?.yt || s.yt; if (v) prefs.bad[v] = 1; delete s.yt; if (lib.songs[s.id]) delete lib.songs[s.id].yt; prefs.ytKey = ''; $('main').dataset.at = ''; watch(tubeList, tubeAt); prefs.ytKey = k; }, 'yt-key'() { prefs.ytKey = $('yt-key').value.trim(); savePrefs(); toast(prefs.ytKey ? 'Key saved. Nightreel is finding your videos.' : 'Key removed.'); hunt(); drawHunt(); }, 'yt-setup'() { shut(); A.go('add'); $('yt-panel').scrollIntoView({ block: 'start' }); },
+  dip() { const a = pool().filter(ready), old = a.filter(s => !prefs.recent.slice(0, Math.floor(a.length / 2)).includes(s.id)), p = old.length ? old : a; if (!p.length) return toast('Add some audio first.'); const s = p[Math.floor(Math.random() * p.length)]; playList([s.id, ...mix(a.filter(x => x !== s).map(x => x.id))], s.id); },
   'w-edit'() { $('toast').hidden = true; editing = true; undo = []; draw(); $('main').scrollTop = 0; $('main').querySelector('[data-do=w-done]').focus(); }, 'w-done'() { editing = false; undo = []; draw(); $('main').scrollTop = 0; $('main').querySelector('[data-do=w-edit]').focus(); toast('Your Home is saved on this device.'); },
   'w-undo'() { prefs.home = undo.pop() ?? null; savePrefs(); draw(); say('Undone'); ($('main').querySelector('[data-do=w-undo]') || $('main').querySelector('[data-do=w-done]')).focus(); }, 'w-reset'() { arrange(null, 'Home is back to the standard layout'); $('main').querySelector('[data-do=w-undo]').focus(); },
   'w-step'(id, d) { const all = layout(), on = all.filter(x => !x.off), i = on.findIndex(x => x.id === id), to = i + d; if (to < 0 || to >= on.length) return say('Already at the end'); on.splice(to, 0, on.splice(i, 1)[0]); arrange([...on, ...all.filter(x => x.off)], `Moved to place ${to + 1} of ${on.length}`); wFocus(id, d < 0 ? 'w-back' : 'w-fwd'); },
@@ -617,7 +696,7 @@ async function start(d) {
     for (const id of await S.keys('audio').catch(() => [])) { const r = await S.get('audio', id).catch(() => null); if (r) have.set(id, { size: r.size, art: r.art ? URL.createObjectURL(r.art) : null }); }
   } else canStore = false;
   if (d?.view && V[d.view.n] && !/online|watch/.test(d.view.n)) ({ view, tab, filter, q, paste } = { view, tab, filter, q, paste, ...d });
-  audio.volume = prefs.vol; draw(); connect();
+  audio.volume = prefs.vol; draw(); connect(); hunt();
 }
 draw();
 if (Online.on && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
