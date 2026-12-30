@@ -525,7 +525,7 @@ const V = {
     const top = editing ? `<div class="head bar2"><div><h1>Arrange Home</h1><p class="soft">${small.matches ? 'Drag a widget by its name.' : 'Drag widgets to move them. Pull the right edge to resize.'}</p></div><div class="acts">${undo.length ? `<button class="btn alt" data-do="w-undo">${ic('undo')}Undo</button>` : ''}<button class="btn alt" data-do="w-reset">Reset</button><button class="btn" data-do="w-done">Done</button></div></div>
 ${off.length ? `<section class="tray" aria-label="Hidden widgets"><h2>Add back</h2><div>${off.map(x => `<button data-do="w-show" data-id="${x.id}">${ic('plus')}${esc(W[x.id].n)}</button>`).join('')}</div></section>` : ''}`
       : `<div class="head"><div class="hey">${LOGO}<h1>${hi}</h1></div><div class="opts"><div class="tabs" role="group" aria-label="Show on Home"><button data-do="only" data-id="" aria-pressed="${!only}">Everything</button><button data-do="only" data-id="1" aria-pressed="${only}">Plays now</button></div><button class="arr" data-do="w-edit">${ic('tiles')}Arrange</button></div></div>
-${mine().length ? '' : `<section class="bring"><div><h2>Bring your Spotify library</h2><p>Your mixes and suggestions get made from your own songs, artists and playlists.</p></div><div class="acts"><button class="btn" data-do="go" data-id="add">Import from Spotify</button><button class="btn alt" data-do="sample">Try a sample library</button></div></section>`}${Online.on && !prefs.ytKey && mine().some(s => !s.sample && !s.yt && !playable(s)) ? `<section class="bring"><div><h2>Let your songs play</h2><p>One step left: a free YouTube key lets Nightreel find a lyric video for every song in your list.</p></div><div class="acts"><button class="btn" data-do="yt-setup">Set it up</button></div></section>` : ''}`;
+${moving ? '<section class="bring"><div><h2>Nightreel has a new address</h2><p>Take your songs, videos, key, lyrics and Home with you in one go.</p></div><div class="acts"><button class="btn" data-do="move">Move everything</button></div></section>' : ''}${mine().length ? '' : `<section class="bring"><div><h2>Bring your Spotify library</h2><p>Your mixes and suggestions get made from your own songs, artists and playlists.</p></div><div class="acts"><button class="btn" data-do="go" data-id="add">Import from Spotify</button><button class="btn alt" data-do="sample">Try a sample library</button></div></section>`}${Online.on && !prefs.ytKey && mine().some(s => !s.sample && !s.yt && !playable(s)) ? `<section class="bring"><div><h2>Let your songs play</h2><p>One step left: a free YouTube key lets Nightreel find a lyric video for every song in your list.</p></div><div class="acts"><button class="btn" data-do="yt-setup">Set it up</button></div></section>` : ''}`;
     return `${top}<div class="grid${editing ? ' edit' : ''}">${on.map((x, i) => drawWidget(x, W, i)).join('')}</div>${on.length ? '' : '<p class="soft">Home is empty. Add a widget back, or reset it.</p>'}`;
   },
   search: () => `<div class="head"><h1>Search</h1></div><p class="stick"><input type="search" id="q" aria-label="Search your library" placeholder="${Online.on ? 'Any artist, or your own songs' : 'Songs, artists, albums or playlists'}" value="${esc(q)}" autocomplete="off"></p><div id="results">${results()}</div><div id="web">${q.trim() ? webBlock() : ''}</div>`,
@@ -640,7 +640,7 @@ const A = {
   'save-ext'(id) { const s = ext.get(id); shut(); lib.songs[id] = { id, t: s.t, a: s.a, al: s.al, au: s.au, ad: Date.now() }; ext.delete(id); changed(); toast('Added to your library.'); },
   'watch-one'(id) { shut(); watch([song(id)], 0); }, 'watch-at': i => watch(tubeList, +i), 'w-prev': () => watch(tubeList, Math.max(0, tubeAt - 1)), 'w-next': () => tubeAt + 1 < tubeList.length && watch(tubeList, tubeAt + 1),
   'yt-use'() { const v = Online.videoId($('yt-link').value), s = tubeList[tubeAt]; if (!v) return toast('That does not look like a YouTube link.'); s.yt = v; if (lib.songs[s.id]) { link(lib.songs[s.id], v); delete prefs.miss[s.id]; savePrefs(); keepLib(); } watch(tubeList, tubeAt); },
-  'yt-change'() { const s = tubeList[tubeAt], k = prefs.ytKey, v = lib.songs[s.id]?.yt || s.yt; if (v) prefs.bad[v] = 1; delete s.yt; if (lib.songs[s.id]) delete lib.songs[s.id].yt; prefs.ytKey = ''; $('main').dataset.at = ''; watch(tubeList, tubeAt); prefs.ytKey = k; }, 'yt-key'() { prefs.ytKey = $('yt-key').value.trim(); savePrefs(); toast(prefs.ytKey ? 'Key saved. Nightreel is finding your videos.' : 'Key removed.'); hunt(); drawHunt(); }, 'yt-setup'() { shut(); A.go('add'); $('yt-panel').scrollIntoView({ block: 'start' }); },
+  'yt-change'() { const s = tubeList[tubeAt], k = prefs.ytKey, v = lib.songs[s.id]?.yt || s.yt; if (v) prefs.bad[v] = 1; delete s.yt; if (lib.songs[s.id]) delete lib.songs[s.id].yt; prefs.ytKey = ''; $('main').dataset.at = ''; watch(tubeList, tubeAt); prefs.ytKey = k; }, 'yt-key'() { prefs.ytKey = $('yt-key').value.trim(); savePrefs(); toast(prefs.ytKey ? 'Key saved. Nightreel is finding your videos.' : 'Key removed.'); hunt(); drawHunt(); }, move: moveOut, 'yt-setup'() { shut(); A.go('add'); $('yt-panel').scrollIntoView({ block: 'start' }); },
   dip() { const a = pool().filter(ready), old = a.filter(s => !prefs.recent.slice(0, Math.floor(a.length / 2)).includes(s.id)), p = old.length ? old : a; if (!p.length) return toast('Add some audio first.'); const s = p[Math.floor(Math.random() * p.length)]; playList([s.id, ...mix(a.filter(x => x !== s).map(x => x.id))], s.id); },
   'w-edit'() { $('toast').hidden = true; editing = true; undo = []; draw(); $('main').scrollTop = 0; $('main').querySelector('[data-do=w-done]').focus(); }, 'w-done'() { editing = false; undo = []; draw(); $('main').scrollTop = 0; $('main').querySelector('[data-do=w-edit]').focus(); toast('Your Home is saved on this device.'); },
   'w-undo'() { prefs.home = undo.pop() ?? null; savePrefs(); draw(); say('Undone'); ($('main').querySelector('[data-do=w-undo]') || $('main').querySelector('[data-do=w-done]')).focus(); }, 'w-reset'() { arrange(null, 'Home is back to the standard layout'); $('main').querySelector('[data-do=w-undo]').focus(); },
@@ -690,13 +690,47 @@ document.addEventListener('change', e => {
 document.addEventListener('dragover', e => e.preventDefault());
 document.addEventListener('drop', e => { e.preventDefault(); const f = [...e.dataTransfer.files]; if (!f.length) return; const l = f.filter(x => /\.(zip|json|csv|txt)$/i.test(x.name)); if (l.length) importList(l); else addAudio(f); });
 
+// ---- moving to the new address ----
+// A browser keeps each address's data apart. The old address opens the new one and hands everything over in the browser itself.
+const NEW = 'https://nightreel-music.pages.dev', OLD = '3e7d9ed2ba641a1f819ef0e2d34614bbf1e4205a383987ad88cfd60706b557a7', moving = Online.on && location.hostname.endsWith('.github.io');
+const kvKeys = () => S.keys('kv').catch(() => []);
+function moveOut() {
+  const w = window.open(NEW + '/#move'); if (!w) return toast('Your browser blocked the new page. Allow pop-ups here, then press Move again.');
+  toast('Moving. Keep both pages open.');
+  const hear = async e => {
+    if (e.source !== w || e.origin !== NEW) return;
+    if (e.data?.nightreel === 'ready') {
+      const words = {}, files = {}; for (const k of await kvKeys()) if (String(k).startsWith('ly:')) words[k] = await S.get('kv', k);
+      for (const k of await S.keys('audio').catch(() => [])) files[k] = await S.get('audio', k);
+      w.postMessage({ nightreel: 'move', lib, prefs, words, files }, NEW);
+    }
+    if (e.data?.nightreel === 'done') { removeEventListener('message', hear); toast(`Moved: ${plural(e.data.n, 'song')} are at the new address now.`); }
+  };
+  addEventListener('message', hear);
+}
+function moveIn() {
+  if (location.hash !== '#move' || !window.opener || !crypto.subtle) return; const from = window.opener; history.replaceState(null, '', location.pathname);
+  addEventListener('message', async e => {
+    if (e.source !== from || e.data?.nightreel !== 'move') return;
+    const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(e.origin)))].map(x => x.toString(16).padStart(2, '0')).join(''); if (h !== OLD) return;
+    try {
+      const d = e.data, fresh = !mine().some(s => !s.sample); clearSample(); Lib.merge(lib, d.lib);
+      if (fresh) Object.assign(prefs, d.prefs); else { prefs.ytKey ||= d.prefs.ytKey; prefs.home ||= d.prefs.home; for (const k in d.prefs.plays) prefs.plays[k] = Math.max(prefs.plays[k] || 0, d.prefs.plays[k]); }
+      for (const k in d.words) await S.set('kv', k, d.words[k]);
+      for (const k in d.files) { const f = d.files[k]; await S.set('audio', k, f); have.set(k, { size: f.size, art: f.art ? URL.createObjectURL(f.art) : null }); }
+      await S.set('kv', 'prefs', prefs); lib.dirty = 1; await S.set('kv', 'lib', lib); const n = mine().filter(s => !s.sample).length;
+      draw(); hunt(); toast(`Welcome to the new address. ${plural(n, 'song')} came along.`); from.postMessage({ nightreel: 'done', n }, e.origin);
+    } catch { toast('The move did not finish. Close this page and press Move again on the old one.'); }
+  });
+  from.postMessage({ nightreel: 'ready' }, '*');
+}
 async function start(d) {
   if (await S.open()) {
     lib = (await S.get('kv', 'lib').catch(() => null)) || lib; Object.assign(prefs, await S.get('kv', 'prefs').catch(() => null));
     for (const id of await S.keys('audio').catch(() => [])) { const r = await S.get('audio', id).catch(() => null); if (r) have.set(id, { size: r.size, art: r.art ? URL.createObjectURL(r.art) : null }); }
   } else canStore = false;
   if (d?.view && V[d.view.n] && !/online|watch/.test(d.view.n)) ({ view, tab, filter, q, paste } = { view, tab, filter, q, paste, ...d });
-  audio.volume = prefs.vol; draw(); connect(); hunt();
+  audio.volume = prefs.vol; draw(); connect(); hunt(); moveIn();
 }
 draw();
 if (Online.on && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

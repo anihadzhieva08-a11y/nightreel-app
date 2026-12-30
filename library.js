@@ -124,7 +124,7 @@ const Lib = (() => {
     return Object.keys(lib.songs).length - before;
   }
   function merge(a, b) {
-    for (const s of Object.values(b.songs)) if (a.songs[s.id]) { if (s.liked) a.songs[s.id].liked = 1; heard(a.songs[s.id], s); } else a.songs[s.id] = { ...s };
+    for (const s of Object.values(b.songs)) if (a.songs[s.id]) { if (s.liked) a.songs[s.id].liked = 1; heard(a.songs[s.id], s); if (s.yt && !a.songs[s.id].yt) Object.assign(a.songs[s.id], { yt: s.yt, ya: s.ya }); } else a.songs[s.id] = { ...s };
     return add(a, { songs: [], albums: b.albums, artists: b.artists.map(x => x.n), playlists: b.playlists.map(p => ({ n: p.n, items: p.ids.map(id => ({ id })) })) }), a;
   }
   // A file belongs to a listed song when title and artist match, or the title alone when only one song has it.
